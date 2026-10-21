@@ -1,0 +1,12 @@
+results/
+__pycache__/
+*.pyc
+*.egg-info/
+.cache/
+
+# Scripts locaux (chemins spécifiques machine)
+download-*.sh
+verify-*.sh
+inspect-*.sh
+voxceleb_prepare.py
+tidyvoice_prepare.py

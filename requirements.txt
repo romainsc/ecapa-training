@@ -1,0 +1,12 @@
+torch
+torchaudio
+torchvision
+speechbrain
+datasets
+soundfile
+hyperpyyaml
+sentencepiece
+huggingface_hub
+scipy
+joblib
+tqdm
