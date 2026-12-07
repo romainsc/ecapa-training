@@ -11,12 +11,7 @@ RUN pip install --no-cache-dir --no-deps --index-url https://pypi.org/simple/ sp
     hyperpyyaml sentencepiece huggingface_hub \
     scipy joblib soundfile datasets tqdm mlflow-skinny
 
-# Code training
 WORKDIR /workspace
-COPY train.py multi_dataset_prepare.py codec_augment.py post_training.py ./
-COPY hparams/ hparams/
-
-# Sécurité OpenShift (UID arbitraire sous GID 0)
 RUN chgrp -R 0 /workspace && chmod -R g=u /workspace
 
 ENV TORCH_CUDA_ARCH_LIST="12.0" \

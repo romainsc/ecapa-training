@@ -10,6 +10,7 @@ collisions (e.g. tv_id010435, vp_1234).
 """
 
 import csv
+import io
 import os
 
 import numpy as np
@@ -39,9 +40,7 @@ DATASETS_TRAIN = [
     ("librispeech/train", "ls"),
 ]
 
-DATASETS_DEV = [
-    ("tidyvoice/validate", "tv"),
-]
+SPLIT_RATIO = 90
 
 SPK_COLUMNS = [
     "speaker_id", "client_id", "spk_id", "speaker",
@@ -51,6 +50,7 @@ SPK_COLUMNS = [
 def prepare_multi_dataset(
     data_folder,
     save_folder,
+    work_folder=None,
     splits=["train", "dev"],
     seg_dur=3.0,
     skip_prep=False,
@@ -58,17 +58,20 @@ def prepare_multi_dataset(
     if skip_prep:
         return
 
+    if work_folder is None:
+        work_folder = data_folder
+
     conf = {
         "data_folder": data_folder,
-        "splits": splits,
         "save_folder": save_folder,
+        "work_folder": work_folder,
         "seg_dur": seg_dur,
-        "version": 2,
+        "version": 5,
     }
 
     os.makedirs(save_folder, exist_ok=True)
 
-    if _skip(splits, save_folder, conf):
+    if _skip(save_folder, conf):
         logger.info(
             "Skipping preparation, completed in previous run."
         )
@@ -76,39 +79,75 @@ def prepare_multi_dataset(
 
     from datasets import load_from_disk
 
-    wav_dir = os.path.join(save_folder, "wav")
+    wav_dir = os.path.join(work_folder, "wav")
     os.makedirs(wav_dir, exist_ok=True)
 
-    if "train" in splits:
-        csv_file = os.path.join(save_folder, TRAIN_CSV)
+    all_csv = os.path.join(save_folder, "all.csv")
+    if not os.path.isfile(all_csv):
         _prepare_split(
             data_folder, DATASETS_TRAIN, wav_dir,
-            csv_file, seg_dur, "train", load_from_disk,
+            all_csv, seg_dur, "train", load_from_disk,
+        )
+    else:
+        logger.info(
+            f"Extraction already done: {all_csv}"
         )
 
-    if "dev" in splits:
-        csv_file = os.path.join(save_folder, DEV_CSV)
-        _prepare_split(
-            data_folder, DATASETS_DEV, wav_dir,
-            csv_file, seg_dur, "dev", load_from_disk,
-        )
+    train_csv = os.path.join(save_folder, TRAIN_CSV)
+    dev_csv = os.path.join(save_folder, DEV_CSV)
+    _split_by_utterance(
+        all_csv, train_csv, dev_csv, SPLIT_RATIO
+    )
 
     save_pkl(conf, os.path.join(save_folder, OPT_FILE))
 
 
-def _skip(splits, save_folder, conf):
-    split_files = {"train": TRAIN_CSV, "dev": DEV_CSV}
-    for split in splits:
-        path = os.path.join(
-            save_folder, split_files[split]
-        )
-        if not os.path.isfile(path):
+def _skip(save_folder, conf):
+    for f in [TRAIN_CSV, DEV_CSV]:
+        if not os.path.isfile(
+            os.path.join(save_folder, f)
+        ):
             return False
 
     save_opt = os.path.join(save_folder, OPT_FILE)
     if os.path.isfile(save_opt):
         return load_pkl(save_opt) == conf
     return False
+
+
+def _split_by_utterance(all_csv, train_csv, dev_csv,
+                        train_pct):
+    import random as rng
+    rng.seed(1986)
+
+    with open(all_csv, encoding="utf-8") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        rows = list(reader)
+
+    rng.shuffle(rows)
+    split = int(len(rows) * train_pct / 100)
+    train_rows = rows[:split]
+    dev_rows = rows[split:]
+
+    for path, data in [(train_csv, train_rows),
+                       (dev_csv, dev_rows)]:
+        with open(path, "w", newline="",
+                  encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(header)
+            w.writerows(data)
+
+    spk_idx = header.index("spk_id")
+    train_spk = set(r[spk_idx] for r in train_rows)
+    dev_spk = set(r[spk_idx] for r in dev_rows)
+    logger.info(
+        f"Split {len(rows)} utterances: "
+        f"{len(train_rows)} train "
+        f"({len(train_spk)} spk), "
+        f"{len(dev_rows)} dev "
+        f"({len(dev_spk)} spk)"
+    )
 
 
 def _find_spk_col(columns):
@@ -139,6 +178,12 @@ def _prepare_split(
         logger.info(f"Loading {subpath}...")
         ds = load_fn(ds_path)
 
+        if "audio" in ds.column_names:
+            from datasets import Audio
+            ds = ds.cast_column(
+                "audio", Audio(decode=False)
+            )
+
         spk_col = _find_spk_col(ds.column_names)
         if spk_col is None:
             logger.warning(
@@ -157,18 +202,19 @@ def _prepare_split(
             sample = ds[idx]
             raw_spk = str(sample[spk_col])
             spk_id = f"{prefix}_{raw_spk}"
-            audio = sample["audio"]
-            array = np.array(
-                audio["array"], dtype=np.float32
+            raw_audio = sample["audio"]
+            array, sr = sf.read(
+                io.BytesIO(raw_audio["bytes"])
             )
-            sr = audio["sampling_rate"]
+            array = array.astype(np.float32)
 
             if sr != SAMPLERATE:
                 skipped += 1
                 continue
 
             duration = len(array) / SAMPLERATE
-            if duration < seg_dur:
+            # +0.1s marge pour random_chunk (arrondi soundfile)
+            if duration < seg_dur + 0.1:
                 skipped += 1
                 continue
 

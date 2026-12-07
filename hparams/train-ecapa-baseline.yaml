@@ -16,8 +16,9 @@ RIR_DATASET_URL: https://www.dropbox.com/scl/fi/linhy77c36mu10965a836/RIRs.zip?r
 
 # Data files
 data_folder: !PLACEHOLDER
-data_folder_noise: !ref <data_folder>/noise
-data_folder_rir: !ref <data_folder>/rir
+work_folder: /work
+data_folder_noise: !ref <work_folder>/noise
+data_folder_rir: !ref <work_folder>/rir
 train_annotation: !ref <save_folder>/train.csv
 valid_annotation: !ref <save_folder>/dev.csv
 noise_annotation: !ref <save_folder>/noise.csv
@@ -28,11 +29,13 @@ ckpt_interval_minutes: 15
 
 # Training parameters
 number_of_epochs: 30
-batch_size: 32
+# 4 Go VRAM, parallel_augment 5× le batch
+batch_size: 8
 lr: 0.001
 base_lr: 0.00000001
 max_lr: !ref <lr>
-step_size: 40000
+# ~2M samples / 8 batch ≈ 250K steps/epoch, cycle ~5 epochs
+step_size: 160000
 sample_rate: 16000
 sentence_len: 3.0
 shuffle: True

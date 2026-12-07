@@ -19,7 +19,7 @@ class CodecAugment(torch.nn.Module):
         self.up_12k = torchaudio.transforms.Resample(12000, sample_rate)
 
     def _apply_mulaw(self, x):
-        return self.mulaw_dec(self.mulaw_enc(x))
+        return self.mulaw_dec(self.mulaw_enc(x.clamp(-1, 1)))
 
     def _apply_bw8k(self, x):
         return self.up_8k(self.down_8k(x))
