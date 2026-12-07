@@ -6,8 +6,8 @@ USER 0
 RUN rm -rf /usr/local/cuda/compat
 
 # SpeechBrain + dépendances (soundfile embarque libsndfile via pip)
-RUN pip install --no-cache-dir --no-deps speechbrain && \
-    pip install --no-cache-dir \
+RUN pip install --no-cache-dir --no-deps --index-url https://pypi.org/simple/ speechbrain && \
+    pip install --no-cache-dir --index-url https://pypi.org/simple/ \
     hyperpyyaml sentencepiece huggingface_hub \
     scipy joblib soundfile datasets tqdm mlflow-skinny
 
