@@ -15,8 +15,10 @@ Author
     * Nauman Dawalatabad 2020
 """
 
+import json
 import os
 import random
+import signal
 import sys
 
 import torch
@@ -25,6 +27,12 @@ from hyperpyyaml import load_hyperpyyaml
 import speechbrain as sb
 from speechbrain.dataio import audio_io
 from speechbrain.utils.distributed import run_on_main
+
+try:
+    import mlflow
+    MLFLOW_AVAILABLE = "MLFLOW_TRACKING_URI" in os.environ
+except ImportError:
+    MLFLOW_AVAILABLE = False
 
 
 class SpeakerBrain(sb.core.Brain):
@@ -88,14 +96,12 @@ class SpeakerBrain(sb.core.Brain):
 
     def on_stage_end(self, stage, stage_loss, epoch=None):
         """Gets called at the end of an epoch."""
-        # Compute/store important stats
         stage_stats = {"loss": stage_loss}
         if stage == sb.Stage.TRAIN:
             self.train_stats = stage_stats
         else:
             stage_stats["ErrorRate"] = self.error_metrics.summarize("average")
 
-        # Perform end-of-iteration things, like annealing, logging, etc.
         if stage == sb.Stage.VALID:
             old_lr, new_lr = self.hparams.lr_annealing(epoch)
             sb.nnet.schedulers.update_learning_rate(self.optimizer, new_lr)
@@ -109,6 +115,25 @@ class SpeakerBrain(sb.core.Brain):
                 meta={"ErrorRate": stage_stats["ErrorRate"]},
                 min_keys=["ErrorRate"],
             )
+
+            total_epochs = self.hparams.epoch_counter.limit
+            print(json.dumps({
+                "step": epoch,
+                "total_steps": total_epochs,
+                "epoch": epoch,
+                "loss": float(self.train_stats["loss"]),
+                "eval_loss": float(stage_loss),
+                "eval_error_rate": float(stage_stats["ErrorRate"]),
+                "learning_rate": old_lr,
+            }), flush=True)
+
+            if MLFLOW_AVAILABLE:
+                mlflow.log_metrics({
+                    "train_loss": float(self.train_stats["loss"]),
+                    "eval_loss": float(stage_loss),
+                    "error_rate": float(stage_stats["ErrorRate"]),
+                    "learning_rate": old_lr,
+                }, step=epoch)
 
 
 def dataio_prep(hparams):
@@ -165,7 +190,7 @@ def dataio_prep(hparams):
     lab_enc_file = os.path.join(hparams["save_folder"], "label_encoder.txt")
     label_encoder.load_or_create(
         path=lab_enc_file,
-        from_didatasets=[train_data],
+        from_didatasets=[train_data, valid_data],
         output_key="spk_id",
     )
 
@@ -197,6 +222,7 @@ if __name__ == "__main__":
         kwargs={
             "data_folder": hparams["data_folder"],
             "save_folder": hparams["save_folder"],
+            "work_folder": hparams["work_folder"],
             "splits": ["train", "dev"],
             "seg_dur": hparams["sentence_len"],
             "skip_prep": hparams["skip_prep"],
@@ -224,6 +250,27 @@ if __name__ == "__main__":
         checkpointer=hparams["checkpointer"],
     )
 
+    def sigterm_handler(signum, frame):
+        print("SIGTERM received — saving checkpoint before exit", flush=True)
+        speaker_brain.checkpointer.save_and_keep_only(
+            meta={"ErrorRate": float("inf")},
+            min_keys=["ErrorRate"],
+        )
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, sigterm_handler)
+
+    if MLFLOW_AVAILABLE:
+        mlflow.set_experiment(os.environ.get("MLFLOW_EXPERIMENT_NAME", "ecapa-tdnn"))
+        mlflow.start_run(run_name=os.environ.get("MLFLOW_RUN_NAME"))
+        mlflow.log_params({
+            "batch_size": hparams.get("batch_size"),
+            "lr": hparams.get("lr"),
+            "number_of_epochs": hparams.get("number_of_epochs"),
+            "sentence_len": hparams.get("sentence_len"),
+            "seed": hparams.get("seed"),
+        })
+
     # Training
     speaker_brain.fit(
         speaker_brain.hparams.epoch_counter,
@@ -232,3 +279,6 @@ if __name__ == "__main__":
         train_loader_kwargs=hparams["dataloader_options"],
         valid_loader_kwargs=hparams["dataloader_options"],
     )
+
+    if MLFLOW_AVAILABLE:
+        mlflow.end_run()
