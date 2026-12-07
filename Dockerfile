@@ -5,10 +5,7 @@ USER 0
 # Supprimer cuda-compat (Error 804 sur GeForce RTX 5090 Blackwell)
 RUN rm -rf /usr/local/cuda/compat
 
-# Dépendances système audio
-RUN dnf install -y libsndfile && dnf clean all
-
-# SpeechBrain + dépendances
+# SpeechBrain + dépendances (soundfile embarque libsndfile via pip)
 RUN pip install --no-cache-dir --no-deps speechbrain && \
     pip install --no-cache-dir \
     hyperpyyaml sentencepiece huggingface_hub \
