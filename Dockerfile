@@ -6,7 +6,7 @@ USER 0
 RUN rm -rf /usr/local/cuda/compat
 
 # Dépendances système audio
-RUN microdnf install -y libsndfile && microdnf clean all
+RUN dnf install -y libsndfile && dnf clean all
 
 # SpeechBrain + dépendances
 RUN pip install --no-cache-dir --no-deps speechbrain && \
